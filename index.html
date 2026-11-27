@@ -143,7 +143,7 @@
 
       // Un grupo de clusters por categoría: así cada cluster tiene un solo color
       const clusters = {};
-      for (const key in CATEGORIAS) {
+      for (const key of ['finalizado', 'proceso']) {
         clusters[key] = L.markerClusterGroup({
           iconCreateFunction: crearIconoCluster(CATEGORIAS[key].color, CATEGORIAS[key].texto),
           maxClusterRadius: 50,
@@ -169,8 +169,10 @@
           m.bindPopup(popupHTML(f.properties), { maxHeight: 300 });
           porCategoria[cat].push(m);
         });
-
-        for (const key in clusters) clusters[key].addLayers(porCategoria[key]);
+      for (const key in clusters) {
+        clusters[key].addLayers(porCategoria[key]);
+      }
+         
       };
 
       const refrescar = () => {
