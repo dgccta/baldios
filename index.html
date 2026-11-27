@@ -158,7 +158,7 @@
       capa.cargar = geojson => {
         poligonos.addData(geojson);
 
-         const porCategoria = { finalizado: [], proceso: [] };
+        const porCategoria = { finalizado: [], proceso: [], otro: [] };
         geojson.features.filter(filtro).forEach(f => {
           const centro = centroide(f);
           if (!centro) return;
@@ -171,8 +171,7 @@
           porCategoria[cat].push(m);
         });
 
-      clusters.finalizado.addLayers(porCategoria.finalizado);
-      clusters.proceso.addLayers(porCategoria.proceso);
+        for (const key in clusters) clusters[key].addLayers(porCategoria[key]);
       };
 
       const refrescar = () => {
