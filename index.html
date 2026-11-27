@@ -174,14 +174,18 @@
         for (const key in clusters) clusters[key].addLayers(porCategoria[key]);
       };
 
+      const CATEGORIAS_ZOOM_BAJO = ['finalizado', 'proceso'];
       const refrescar = () => {
         capa.clearLayers();
         if (map.getZoom() >= ZOOM_POLIGONOS) {
+          // Zoom alto: polígonos con todos los STATUS
           capa.addLayer(poligonos);
         } else {
-          Object.values(clusters).forEach(c => capa.addLayer(c));
+          // Zoom bajo: solo clusters de Finalizado y En proceso
+          CATEGORIAS_ZOOM_BAJO.forEach(key => capa.addLayer(clusters[key]));
         }
       };
+
 
       capa.refrescar = refrescar;
       map.on('zoomend', refrescar);
