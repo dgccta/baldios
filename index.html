@@ -6,61 +6,84 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet-groupedlayercontrol@0.6.1/dist/leaflet.groupedlayercontrol.min.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
   <style>
     html, body, #map { height: 100%; margin: 0; font-family: system-ui, sans-serif; }
-    .sq { width: 12px; height: 12px; border: 1.5px solid #fff; box-shadow: 0 0 2px rgba(0,0,0,.6); }
     .popup-tabla td { padding: 2px 6px; vertical-align: top; font-size: 12px; }
     .popup-tabla td:first-child { font-weight: 600; white-space: nowrap; }
     .leyenda { background: #fff; padding: 8px 10px; border-radius: 4px; line-height: 1.7; font-size: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
     .leyenda i { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: middle; border: 1px solid #fff; }
+
+    .cluster-circulo {
+      display: flex; align-items: center; justify-content: center;
+      border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 4px rgba(0,0,0,.5);
+      color: #fff; font-weight: 700; font-size: 13px;
+    }
+
+    /* Pantalla de contraseña */
+    #acceso {
+      position: fixed; inset: 0; z-index: 9999;
+      display: flex; align-items: center; justify-content: center;
+      background: #eef1f4; font-family: system-ui, sans-serif;
+    }
+    #acceso form {
+      background: #fff; padding: 28px 32px; border-radius: 8px;
+      box-shadow: 0 2px 12px rgba(0,0,0,.15); text-align: center; min-width: 260px;
+    }
+    #acceso h2 { margin: 0 0 16px; font-size: 20px; color: #333; }
+    #acceso input {
+      width: 100%; box-sizing: border-box; padding: 10px; font-size: 14px;
+      border: 1px solid #ccc; border-radius: 4px; margin-bottom: 12px;
+    }
+    #acceso button {
+      width: 100%; padding: 10px; font-size: 14px; font-weight: 600; cursor: pointer;
+      background: #1F4E79; color: #fff; border: none; border-radius: 4px;
+    }
+    #acceso #error { color: #c62828; font-size: 13px; min-height: 18px; margin: 10px 0 0; }
   </style>
 </head>
 <body>
+
+  <!-- Pantalla de acceso -->
+  <div id="acceso">
+    <form id="form-acceso">
+      <h2>Mapa de baldios</h2>
+      <input type="password" id="clave" placeholder="Contraseña" autofocus />
+      <button type="submit">Entrar</button>
+      <p id="error"></p>
+    </form>
+  </div>
+
   <div id="map"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/leaflet-groupedlayercontrol@0.6.1/dist/leaflet.groupedlayercontrol.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
   <script>
-    // 1. Mapa base
-    const map = L.map('map', {
-      preferCanvas: true
-    }).setView([-34.6, -58.45], 12);
-    
-    // Fondo Esri Light Gray
-    L.tileLayer(
-      'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-      {
-        attribution: 'Tiles &copy; Esri, HERE, Garmin, OpenStreetMap contributors',
-        maxZoom: 16
-      }
-    ).addTo(map);
+    // ===== CONFIGURACIÓN =====
+    const CLAVE = 'BALDIOSCABA2026';
+    const ZOOM_POLIGONOS = 15; // desde este zoom se ven polígonos; por debajo, clusters
 
-    // 2. Utilidades: normaliza texto (sin acentos, mayúsculas) para comparar sin errores
+    // ===== Colores por STATUS =====
+    const COLOR_CELESTE = '#8DE2D6';
+    const COLOR_AMARILLO = '#FFCC00';
+    const COLOR_GRIS_CLARO = '#C9CDD1';
+    const COLOR_GRIS_OSCURO = '#93989e';
+
+    const STATUS_CELESTE = ['REOK', 'TERC'];
+    const STATUS_AMARILLO = ['INIC', 'OPER', 'PLAN', 'PROG', 'VERI'];
+
+    // ===== Utilidades =====
     const norm = s => (s ?? '').toString().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
 
-    // 3. Colores por STATUS
-      
-      const COLOR_CELESTE = '#8DE2D6';
-      const COLOR_AMARILLO = '#FFCC00';
-      const COLOR_GRIS_CLARO = '#C9CDD1';
-      const COLOR_GRIS_OSCURO = '#93989e';
-      
-      const STATUS_CELESTE = ['REOK', 'TERC'];
-      
-      const STATUS_AMARILLO = [
-        'INIC', 'OPER', 'PLAN', 'PROG', 'VERI'
-      ];
-      
-      function colorPorStatus(status) {
-        const s = norm(status);
-      
-        if (STATUS_CELESTE.includes(s)) return COLOR_CELESTE;
-        if (STATUS_AMARILLO.includes(s)) return COLOR_AMARILLO;
-      
-        return COLOR_GRIS_CLARO;
-      }
+    function colorPorStatus(status) {
+      const s = norm(status);
+      if (STATUS_CELESTE.includes(s)) return COLOR_CELESTE;
+      if (STATUS_AMARILLO.includes(s)) return COLOR_AMARILLO;
+      return COLOR_GRIS_CLARO;
+    }
 
-    // 4. Popup con todas las columnas
     function popupHTML(props) {
       const filas = Object.entries(props)
         .map(([k, v]) => `<tr><td>${k}</td><td>${v ?? ''}</td></tr>`)
@@ -68,184 +91,207 @@
       return `<table class="popup-tabla">${filas}</table>`;
     }
 
-    // 5. Baldíos sin higienizar
-
-      const baldios = L.geoJSON(null, {
-        style: {
-          color: '#45494D',
-          weight: 0.7,
-          fillColor: COLOR_GRIS_OSCURO,
-          fillOpacity: 0.85
-        },
-      
-        onEachFeature: (f, layer) => {
-          layer.bindPopup(
-            popupHTML(f.properties),
-            { maxHeight: 300 }
-          );
-        }
-      });
-          
-      // 6. Baldíos higienizados divididos por titularidad
-      
-      const opcionesHigienizados = {
-      
-        // Estilo para polígonos
-        style: (f) => {
-          const color = colorPorStatus(f.properties?.Status);
-      
-          return {
-            color: '#ffffff',
-            weight: 1,
-            fillColor: color,
-            fillOpacity: 0.9
-          };
-        },
-      
-        // Estilo para puntos (si existen)
-        pointToLayer: (f, latlng) => {
-          const color = colorPorStatus(f.properties?.Status);
-      
-          return L.circleMarker(latlng, {
-            radius: 6,
-            color: '#ffffff',
-            weight: 1.5,
-            fillColor: color,
-            fillOpacity: 1
-          });
-        },
-      
-        onEachFeature: (f, layer) => {
-          layer.bindPopup(
-            popupHTML(f.properties),
-            { maxHeight: 300 }
-          );
-        }
-      };
-      
-      // Capa de titularidad privada
-      const higienizadosPrivados = L.geoJSON(null, {
-        ...opcionesHigienizados,
-      
-        filter: (f) =>
-          norm(f.properties?.Titularidad) === 'PRIVADO'
-      });
-      
-      // Capa de titularidad pública
-      const higienizadosPublicos = L.geoJSON(null, {
-        ...opcionesHigienizados,
-      
-        filter: (f) =>
-          norm(f.properties?.Titularidad) === 'PUBLICO'
-      });
-
-
-      7 // DIAGNÓSTICO DE CARGA DE ARCHIVOS
-      
-      async function probarArchivo(url) {
-        try {
-          const respuesta = await fetch(url);
-      
-          console.log('Archivo:', url);
-          console.log('Estado HTTP:', respuesta.status);
-      
-          const contenido = await respuesta.text();
-      
-          console.log('Caracteres recibidos:', contenido.length);
-          console.log('Primeros caracteres:', contenido.substring(0, 200));
-      
-          if (!contenido.trim()) {
-            throw new Error('El archivo llegó vacío');
-          }
-      
-          const datos = JSON.parse(contenido);
-      
-          console.log('Cantidad de registros:', datos.features?.length);
-          console.log('Archivo correcto:', url);
-      
-          return datos;
-      
-        } catch (error) {
-          console.error('FALLÓ:', url, error);
-          throw error;
-        }
+    // Punto representativo de cada feature (centro del polígono o el punto mismo)
+    function centroide(f) {
+      if (f.geometry?.type === 'Point') {
+        const [lng, lat] = f.geometry.coordinates;
+        return L.latLng(lat, lng);
       }
-      
+      const b = L.geoJSON(f).getBounds();
+      return b.isValid() ? b.getCenter() : null;
+    }
+
+    // Icono de cluster con el número de intervenciones que reúne
+    function crearIconoCluster(color) {
+      return cluster => {
+        const n = cluster.getChildCount();
+        const size = n < 10 ? 34 : n < 100 ? 40 : 46;
+        return L.divIcon({
+          html: `<div class="cluster-circulo" style="width:${size}px;height:${size}px;background:${color}">${n}</div>`,
+          className: '',
+          iconSize: [size, size]
+        });
+      };
+    }
+
+    // Capa que cambia automáticamente entre polígonos (zoom alto) y clusters (zoom bajo)
+    let map; // se asigna en iniciarMapa()
+
+    function crearCapaAdaptativa(opciones) {
+      const poligonos = L.geoJSON(null, {
+        style: opciones.style,
+        filter: opciones.filter,
+        pointToLayer: (f, latlng) => L.circleMarker(latlng, {
+          radius: 6, color: '#fff', weight: 1.5,
+          fillColor: opciones.colorMarcador(f), fillOpacity: 1
+        }),
+        onEachFeature: (f, layer) => layer.bindPopup(popupHTML(f.properties), { maxHeight: 300 })
+      });
+
+      const clusters = L.markerClusterGroup({
+        iconCreateFunction: crearIconoCluster(opciones.colorCluster),
+        maxClusterRadius: 50,
+        showCoverageOnHover: false
+      });
+
+      const capa = L.layerGroup();
+      capa.poligonos = poligonos; // para calcular los límites del mapa
+
+      capa.cargar = geojson => {
+        poligonos.addData(geojson);
+
+        const marcadores = [];
+        geojson.features.filter(opciones.filter).forEach(f => {
+          const centro = centroide(f);
+          if (!centro) return;
+          const m = L.circleMarker(centro, {
+            radius: 7, color: '#fff', weight: 1.5,
+            fillColor: opciones.colorMarcador(f), fillOpacity: 1
+          });
+          m.bindPopup(popupHTML(f.properties), { maxHeight: 300 });
+          marcadores.push(m);
+        });
+        clusters.addLayers(marcadores);
+      };
+
+      const refrescar = () => {
+        capa.clearLayers();
+        capa.addLayer(map.getZoom() >= ZOOM_POLIGONOS ? poligonos : clusters);
+      };
+
+      capa.refrescar = refrescar;
+      map.on('zoomend', refrescar);
+      refrescar();
+      return capa;
+    }
+
+    // ===== Diagnóstico de carga de archivos =====
+    async function probarArchivo(url) {
+      try {
+        const respuesta = await fetch(url);
+        console.log('Archivo:', url, '| Estado HTTP:', respuesta.status);
+
+        const contenido = await respuesta.text();
+        if (!contenido.trim()) throw new Error('El archivo llegó vacío');
+
+        const datos = JSON.parse(contenido);
+        console.log('Cantidad de registros:', datos.features?.length, '|', url);
+        return datos;
+      } catch (error) {
+        console.error('FALLÓ:', url, error);
+        throw error;
+      }
+    }
+
+    // ===== Inicio del mapa (solo tras introducir la contraseña) =====
+    let baldiosCapa, higPrivCapa, higPubCapa;
+
+    function iniciarMapa() {
+      map = L.map('map', { preferCanvas: true }).setView([-34.6, -58.45], 12);
+
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+        {
+          attribution: 'Tiles &copy; Esri, HERE, Garmin, OpenStreetMap contributors',
+          maxZoom: 16
+        }
+      ).addTo(map);
+
+      // Baldíos sin higienizar
+      baldiosCapa = crearCapaAdaptativa({
+        filter: () => true,
+        style: { color: '#45494D', weight: 0.7, fillColor: COLOR_GRIS_OSCURO, fillOpacity: 0.85 },
+        colorCluster: '#45494D',
+        colorMarcador: () => COLOR_GRIS_OSCURO
+      });
+
+      // Baldíos higienizados (por titularidad)
+      const opcionesHig = {
+        style: f => ({
+          color: '#ffffff', weight: 1,
+          fillColor: colorPorStatus(f.properties?.Status), fillOpacity: 0.9
+        }),
+        colorCluster: '#1F4E79',
+        colorMarcador: f => colorPorStatus(f.properties?.Status)
+      };
+
+      higPrivCapa = crearCapaAdaptativa({
+        ...opcionesHig,
+        filter: f => norm(f.properties?.Titularidad) === 'PRIVADO'
+      });
+
+      higPubCapa = crearCapaAdaptativa({
+        ...opcionesHig,
+        filter: f => norm(f.properties?.Titularidad) === 'PUBLICO'
+      });
+
+      // Control de capas
+      L.control.groupedLayers(null, {
+        'Baldíos higienizados': {
+          'Privado': higPrivCapa,
+          'Público': higPubCapa
+        },
+        'Otras capas': {
+          'Baldíos sin higienizar': baldiosCapa
+        }
+      }, { collapsed: false }).addTo(map);
+
+      // Leyenda
+      const leyenda = L.control({ position: 'bottomright' });
+      leyenda.onAdd = () => {
+        const d = L.DomUtil.create('div', 'leyenda');
+        d.innerHTML = `
+          <b>STATUS</b><br>
+          <i style="background:${COLOR_CELESTE}"></i>REOK / TERC<br>
+          <i style="background:${COLOR_AMARILLO}"></i>INIC / OPER / PLAN / PROG / VERI<br>
+          <i style="background:${COLOR_GRIS_CLARO}"></i>Otro higienizado<br>
+          <b>OTROS</b><br>
+          <i style="background:${COLOR_GRIS_OSCURO}"></i>Sin higienizar
+        `;
+        return d;
+      };
+      leyenda.addTo(map);
+
+      // Cargar datos
       Promise.all([
         probarArchivo('data/baldios.geojson'),
         probarArchivo('data/higienizados.geojson')
       ])
       .then(([b, h]) => {
-        baldios.addData(b).addTo(map);
-        higienizadosPrivados.addData(h).addTo(map);
-        higienizadosPublicos.addData(h).addTo(map);
-      
-        const bounds = L.featureGroup([
-          baldios,
-          higienizadosPrivados,
-          higienizadosPublicos
-        ]).getBounds();
-      
+        baldiosCapa.cargar(b);
+        higPrivCapa.cargar(h);
+        higPubCapa.cargar(h);
+
+        baldiosCapa.addTo(map);
+        higPrivCapa.addTo(map);
+        higPubCapa.addTo(map);
+
+        const bounds = L.latLngBounds([]);
+        [baldiosCapa, higPrivCapa, higPubCapa].forEach(c => {
+          const bb = c.poligonos.getBounds();
+          if (bb.isValid()) bounds.extend(bb);
+        });
         if (bounds.isValid()) map.fitBounds(bounds);
-      
+
         console.log('Capas cargadas correctamente');
       })
-      .catch(error => {
-        console.error('Error al cargar las capas:', error);
-      });
+      .catch(error => console.error('Error al cargar las capas:', error));
+    }
 
+    // ===== Contraseña =====
+    document.getElementById('form-acceso').addEventListener('submit', e => {
+      e.preventDefault();
+      const input = document.getElementById('clave');
 
-    // 8. Control de capas agrupadas
-
-      L.control.groupedLayers(null, {
-      
-        'Baldíos higienizados': {
-          'Privado': higienizadosPrivados,
-          'Público': higienizadosPublicos
-        },
-      
-        'Otras capas': {
-          'Baldíos sin higienizar': baldios
-        }
-      
-      }, {
-        collapsed: false
-      }).addTo(map);
-
-    
-    // 9. Leyenda
-      
-      const leyenda = L.control({
-        position: 'bottomright'
-      });
-      
-      leyenda.onAdd = () => {
-      
-        const d = L.DomUtil.create('div', 'leyenda');
-      
-        d.innerHTML = `
-          <b>STATUS</b><br>
-      
-          <i style="background:${COLOR_CELESTE}"></i>
-          REOK / TERC<br>
-      
-          <i style="background:${COLOR_AMARILLO}"></i>
-          INIC / OPER / PLAN / PROG / VERI<br>
-      
-          <i style="background:${COLOR_GRIS_CLARO}"></i>
-          Otro higienizado<br>
-      
-          <b>OTROS</b><br>
-      
-          <i style="background:${COLOR_GRIS_OSCURO}"></i>
-          Sin higienizar
-        `;
-      
-        return d;
-      };
-      
-      leyenda.addTo(map);
-
+      if (input.value.trim() === CLAVE) {
+        document.getElementById('acceso').remove();
+        iniciarMapa();
+      } else {
+        document.getElementById('error').textContent = 'Contraseña incorrecta';
+        input.select();
+      }
+    });
   </script>
 </body>
 </html>
+
