@@ -18,7 +18,7 @@
     .cluster-circulo {
       display: flex; align-items: center; justify-content: center;
       border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 4px rgba(0,0,0,.5);
-      color: #fff; font-weight: 700; font-size: 13px;
+      font-weight: 700; font-size: 13px;
     }
 
     /* Pantalla de contraseña */
@@ -77,11 +77,22 @@
     // ===== Utilidades =====
     const norm = s => (s ?? '').toString().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
 
-    function colorPorStatus(status) {
+    // Categoría de cada STATUS: 'finalizado', 'proceso' u 'otro'
+    function categoriaPorStatus(status) {
       const s = norm(status);
-      if (STATUS_CELESTE.includes(s)) return COLOR_CELESTE;
-      if (STATUS_AMARILLO.includes(s)) return COLOR_AMARILLO;
-      return COLOR_GRIS_CLARO;
+      if (STATUS_CELESTE.includes(s)) return 'finalizado';
+      if (STATUS_AMARILLO.includes(s)) return 'proceso';
+      return 'otro';
+    }
+
+    const CATEGORIAS = {
+      finalizado: { color: COLOR_CELESTE,    texto: '#1d3b38' },
+      proceso:    { color: COLOR_AMARILLO,   texto: '#4a3800' },
+      otro:       { color: COLOR_GRIS_CLARO, texto: '#333333' }
+    };
+
+    function colorPorStatus(status) {
+      return CATEGORIAS[categoriaPorStatus(status)].color;
     }
 
     function popupHTML(props) {
@@ -102,37 +113,44 @@
     }
 
     // Icono de cluster con el número de intervenciones que reúne
-    function crearIconoCluster(color) {
+    function crearIconoCluster(color, textoColor) {
       return cluster => {
         const n = cluster.getChildCount();
         const size = n < 10 ? 34 : n < 100 ? 40 : 46;
         return L.divIcon({
-          html: `<div class="cluster-circulo" style="width:${size}px;height:${size}px;background:${color}">${n}</div>`,
+          html: `<div class="cluster-circulo" style="width:${size}px;height:${size}px;background:${color};color:${textoColor}">${n}</div>`,
           className: '',
           iconSize: [size, size]
         });
       };
     }
 
-    // Capa que cambia automáticamente entre polígonos (zoom alto) y clusters (zoom bajo)
+    // Capa de higienizados: polígonos con zoom alto y clusters por STATUS con zoom bajo
     let map; // se asigna en iniciarMapa()
 
-    function crearCapaAdaptativa(opciones) {
+    function crearCapaHigienizados(filtro) {
       const poligonos = L.geoJSON(null, {
-        style: opciones.style,
-        filter: opciones.filter,
+        style: f => ({
+          color: '#ffffff', weight: 1,
+          fillColor: colorPorStatus(f.properties?.Status), fillOpacity: 0.9
+        }),
+        filter: filtro,
         pointToLayer: (f, latlng) => L.circleMarker(latlng, {
           radius: 6, color: '#fff', weight: 1.5,
-          fillColor: opciones.colorMarcador(f), fillOpacity: 1
+          fillColor: colorPorStatus(f.properties?.Status), fillOpacity: 1
         }),
         onEachFeature: (f, layer) => layer.bindPopup(popupHTML(f.properties), { maxHeight: 300 })
       });
 
-      const clusters = L.markerClusterGroup({
-        iconCreateFunction: crearIconoCluster(opciones.colorCluster),
-        maxClusterRadius: 50,
-        showCoverageOnHover: false
-      });
+      // Un grupo de clusters por categoría: así cada cluster tiene un solo color
+      const clusters = {};
+      for (const key in CATEGORIAS) {
+        clusters[key] = L.markerClusterGroup({
+          iconCreateFunction: crearIconoCluster(CATEGORIAS[key].color, CATEGORIAS[key].texto),
+          maxClusterRadius: 50,
+          showCoverageOnHover: false
+        });
+      }
 
       const capa = L.layerGroup();
       capa.poligonos = poligonos; // para calcular los límites del mapa
@@ -140,23 +158,29 @@
       capa.cargar = geojson => {
         poligonos.addData(geojson);
 
-        const marcadores = [];
-        geojson.features.filter(opciones.filter).forEach(f => {
+        const porCategoria = { finalizado: [], proceso: [], otro: [] };
+        geojson.features.filter(filtro).forEach(f => {
           const centro = centroide(f);
           if (!centro) return;
+          const cat = categoriaPorStatus(f.properties?.Status);
           const m = L.circleMarker(centro, {
             radius: 7, color: '#fff', weight: 1.5,
-            fillColor: opciones.colorMarcador(f), fillOpacity: 1
+            fillColor: CATEGORIAS[cat].color, fillOpacity: 1
           });
           m.bindPopup(popupHTML(f.properties), { maxHeight: 300 });
-          marcadores.push(m);
+          porCategoria[cat].push(m);
         });
-        clusters.addLayers(marcadores);
+
+        for (const key in clusters) clusters[key].addLayers(porCategoria[key]);
       };
 
       const refrescar = () => {
         capa.clearLayers();
-        capa.addLayer(map.getZoom() >= ZOOM_POLIGONOS ? poligonos : clusters);
+        if (map.getZoom() >= ZOOM_POLIGONOS) {
+          capa.addLayer(poligonos);
+        } else {
+          Object.values(clusters).forEach(c => capa.addLayer(c));
+        }
       };
 
       capa.refrescar = refrescar;
@@ -197,33 +221,15 @@
         }
       ).addTo(map);
 
-      // Baldíos sin higienizar
-      baldiosCapa = crearCapaAdaptativa({
-        filter: () => true,
+      // Base GCABA (baldíos sin higienizar): sin clusters, apagada por defecto
+      baldiosCapa = L.geoJSON(null, {
         style: { color: '#45494D', weight: 0.7, fillColor: COLOR_GRIS_OSCURO, fillOpacity: 0.85 },
-        colorCluster: '#45494D',
-        colorMarcador: () => COLOR_GRIS_OSCURO
+        onEachFeature: (f, layer) => layer.bindPopup(popupHTML(f.properties), { maxHeight: 300 })
       });
 
       // Baldíos higienizados (por titularidad)
-      const opcionesHig = {
-        style: f => ({
-          color: '#ffffff', weight: 1,
-          fillColor: colorPorStatus(f.properties?.Status), fillOpacity: 0.9
-        }),
-        colorCluster: '#1F4E79',
-        colorMarcador: f => colorPorStatus(f.properties?.Status)
-      };
-
-      higPrivCapa = crearCapaAdaptativa({
-        ...opcionesHig,
-        filter: f => norm(f.properties?.Titularidad) === 'PRIVADO'
-      });
-
-      higPubCapa = crearCapaAdaptativa({
-        ...opcionesHig,
-        filter: f => norm(f.properties?.Titularidad) === 'PUBLICO'
-      });
+      higPrivCapa = crearCapaHigienizados(f => norm(f.properties?.Titularidad) === 'PRIVADO');
+      higPubCapa  = crearCapaHigienizados(f => norm(f.properties?.Titularidad) === 'PUBLICO');
 
       // Control de capas
       L.control.groupedLayers(null, {
@@ -232,7 +238,7 @@
           'Público': higPubCapa
         },
         'Otras capas': {
-          'Baldíos sin higienizar': baldiosCapa
+          'Base GCABA': baldiosCapa
         }
       }, { collapsed: false }).addTo(map);
 
@@ -242,11 +248,11 @@
         const d = L.DomUtil.create('div', 'leyenda');
         d.innerHTML = `
           <b>STATUS</b><br>
-          <i style="background:${COLOR_CELESTE}"></i>REOK / TERC<br>
-          <i style="background:${COLOR_AMARILLO}"></i>INIC / OPER / PLAN / PROG / VERI<br>
+          <i style="background:${COLOR_CELESTE}"></i>Finalizados<br>
+          <i style="background:${COLOR_AMARILLO}"></i>En proceso<br>
           <i style="background:${COLOR_GRIS_CLARO}"></i>Otro higienizado<br>
           <b>OTROS</b><br>
-          <i style="background:${COLOR_GRIS_OSCURO}"></i>Sin higienizar
+          <i style="background:${COLOR_GRIS_OSCURO}"></i>Base GCABA
         `;
         return d;
       };
@@ -258,19 +264,21 @@
         probarArchivo('data/higienizados.geojson')
       ])
       .then(([b, h]) => {
-        baldiosCapa.cargar(b);
+        baldiosCapa.addData(b);
         higPrivCapa.cargar(h);
         higPubCapa.cargar(h);
 
-        baldiosCapa.addTo(map);
+        // Higienizados visibles por defecto; Base GCABA apagada
         higPrivCapa.addTo(map);
         higPubCapa.addTo(map);
 
         const bounds = L.latLngBounds([]);
-        [baldiosCapa, higPrivCapa, higPubCapa].forEach(c => {
+        [higPrivCapa, higPubCapa].forEach(c => {
           const bb = c.poligonos.getBounds();
           if (bb.isValid()) bounds.extend(bb);
         });
+        const bbBase = baldiosCapa.getBounds();
+        if (bbBase.isValid()) bounds.extend(bbBase);
         if (bounds.isValid()) map.fitBounds(bounds);
 
         console.log('Capas cargadas correctamente');
@@ -294,4 +302,5 @@
   </script>
 </body>
 </html>
+
 
